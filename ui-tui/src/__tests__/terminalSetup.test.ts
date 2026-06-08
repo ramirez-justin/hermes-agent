@@ -83,7 +83,11 @@ describe('configureTerminalKeybindings', () => {
     expect(written).toContain('terminalTextSelected')
     expect(written).toContain('\\u001b[99;13u')
     expect(written).toContain('shift+enter')
+    expect(written).toContain('\\u001b[13;2u')
+    expect(written).toContain('ctrl+enter')
+    expect(written).toContain('\\u001b[13;5u')
     expect(written).toContain('cmd+enter')
+    expect(written).toContain('\\u001b[13;9u')
     expect(written).toContain('cmd+z')
   })
 
@@ -105,6 +109,36 @@ describe('configureTerminalKeybindings', () => {
     expect(written).not.toContain('terminalTextSelected')
     expect(written).not.toContain('\\u001b[99;13u')
     expect(written).toContain('shift+enter')
+  })
+
+  it('upgrades legacy multiline Enter bindings to CSI-u sequences', async () => {
+    const mkdir = vi.fn().mockResolvedValue(undefined)
+
+    const readFile = vi.fn().mockResolvedValue(
+      JSON.stringify([
+        {
+          key: 'shift+enter',
+          command: 'workbench.action.terminal.sendSequence',
+          when: 'terminalFocus',
+          args: { text: '\\\r\n' }
+        }
+      ])
+    )
+
+    const writeFile = vi.fn().mockResolvedValue(undefined)
+    const copyFile = vi.fn().mockResolvedValue(undefined)
+
+    const result = await configureTerminalKeybindings('vscode', {
+      fileOps: { copyFile, mkdir, readFile, writeFile },
+      homeDir: '/Users/me',
+      platform: 'darwin'
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.message).toContain('Updated')
+    const written = writeFile.mock.calls[0]?.[1] as string
+    expect(written).toContain('\\u001b[13;2u')
+    expect(written).not.toContain('\\\\\\r\\n')
   })
 
   it('reports conflicts without overwriting existing bindings', async () => {
@@ -339,19 +373,19 @@ describe('configureTerminalKeybindings', () => {
           key: 'shift+enter',
           command: 'workbench.action.terminal.sendSequence',
           when: 'terminalFocus',
-          args: { text: '\\\r\n' }
+          args: { text: '\u001b[13;2u' }
         },
         {
           key: 'ctrl+enter',
           command: 'workbench.action.terminal.sendSequence',
           when: 'terminalFocus',
-          args: { text: '\\\r\n' }
+          args: { text: '\u001b[13;5u' }
         },
         {
           key: 'cmd+enter',
           command: 'workbench.action.terminal.sendSequence',
           when: 'terminalFocus',
-          args: { text: '\\\r\n' }
+          args: { text: '\u001b[13;9u' }
         },
         {
           key: 'cmd+z',

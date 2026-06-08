@@ -341,6 +341,34 @@ function SessionDuration({ startedAt }: { startedAt: number }) {
   return fmtDuration(now - startedAt)
 }
 
+function PowerlineSep({ from, to }: { from: string; to?: string }) {
+  return (
+    <Text backgroundColor={to} color={from}>
+      {''}
+    </Text>
+  )
+}
+
+function PowerlineText({
+  bg,
+  children,
+  color,
+  truncate = false
+}: {
+  bg: string
+  children: ReactNode
+  color: string
+  truncate?: boolean
+}) {
+  return (
+    <Text backgroundColor={bg} color={color} wrap={truncate ? 'truncate-end' : undefined}>
+      {' '}
+      {children}
+      {' '}
+    </Text>
+  )
+}
+
 const effortLabel = (effort?: string) => {
   const value = String(effort ?? '')
     .trim()
@@ -378,7 +406,7 @@ export function GoodVibesHeart({ tick, t }: { tick: number; t: Theme }) {
     const id = setTimeout(() => setActive(false), 650)
 
     return () => clearTimeout(id)
-  }, [t.color.accent, tick])
+  }, [t.color.accent, t.color.error, t.color.warn, tick])
 
   if (!active) {
     return null
@@ -442,6 +470,10 @@ export function StatusRule({
   // yields first. The busy face width depends on the active /indicator style
   // (kaomoji is wide + verb; unicode is a bare 1-col spinner). When a notice
   // occupies the slot it reserves only `noticeReserve` (it shrinks/truncates).
+  const statusBg = t.color.statusBg
+  const modelBg = t.color.primary
+  const ctxBg = t.color.border
+
   const slotWidth = busy
     ? busyIndicatorWidth(indicatorStyle, turnStartedAt != null)
     : showNotice
@@ -449,11 +481,11 @@ export function StatusRule({
       : stringWidth(status)
 
   const essentialWidth =
-    stringWidth('─ ') +
     slotWidth +
-    stringWidth(' │ ') +
     stringWidth(modelText) +
-    (ctxLabel ? stringWidth(' │ ') + stringWidth(ctxLabel) : 0)
+    (ctxLabel ? stringWidth(ctxLabel) : 0) +
+    // each powerline segment gets one leading/trailing space plus a `` separator
+    3 * (2 + (ctxLabel ? 1 : 0))
 
   const { leftWidth, rightWidth, separatorWidth } = statusRuleWidths(cols, cwdLabel, essentialWidth)
 
@@ -513,30 +545,27 @@ export function StatusRule({
   return (
     <Box height={1}>
       <Box flexDirection="row" flexShrink={1} overflow="hidden" width={leftWidth}>
-        {/* Leading pinned chrome: border + busy face / idle status. When a
-            notice occupies the slot the status text is dropped — the notice
-            renders as a separate shrinkable box below so a long notice
-            ellipsizes instead of crushing model │ ctx (R3-M7). */}
-        <Box flexDirection="row" flexShrink={0}>
-          <Text color={t.color.border}>{'─ '}</Text>
+        {/* Leading slot: busy/status, or a shrinkable notice that ellipsizes
+            before the pinned model/context powerline segments can clip. */}
+        <Box flexDirection="row" flexShrink={showNotice && !busy ? 1 : 0} overflow="hidden">
           {busy ? (
-            <FaceTicker color={statusColor} startedAt={turnStartedAt} style={indicatorStyle} />
-          ) : showNotice ? null : (
-            <Text color={statusColor} wrap="truncate-end">
-              {status}
+            <PowerlineText bg={statusBg} color={statusColor} truncate>
+              <FaceTicker color={statusColor} startedAt={turnStartedAt} style={indicatorStyle} />
+            </PowerlineText>
+          ) : showNotice ? (
+            <Text backgroundColor={statusBg} color={noticeColor(notice!.level, t)}>
+              {' '}
+              <Text backgroundColor={statusBg} color={noticeColor(notice!.level, t)} wrap="truncate-end">
+                {notice!.text}
+              </Text>
+              {' '}
             </Text>
+          ) : (
+            <PowerlineText bg={statusBg} color={statusColor} truncate>
+              {status}
+            </PowerlineText>
           )}
         </Box>
-        {/* Notice slot — the only shrinkable left element (R3-M7). Sits in a
-            flexShrink={1} box with truncate-end so it yields/ellipsizes
-            before the pinned model │ ctx box ever clips. */}
-        {showNotice ? (
-          <Box flexDirection="row" flexShrink={1} overflow="hidden">
-            <Text color={noticeColor(notice!.level, t)} wrap="truncate-end">
-              {notice!.text}
-            </Text>
-          </Box>
-        ) : null}
         {/* Pinned essentials — model + context never shrink, always visible. */}
         <Box flexDirection="row" flexShrink={0}>
           {DEV_CREDITS_MODE ? (
@@ -544,16 +573,21 @@ export function StatusRule({
               {' (dev credits)'}
             </Text>
           ) : null}
-          <Text color={t.color.muted} wrap="truncate-end">
-            {' │ '}
+          <PowerlineSep from={statusBg} to={modelBg} />
+          <PowerlineText bg={modelBg} color={t.color.statusFg}>
             {modelText}
-          </Text>
+          </PowerlineText>
           {ctxLabel ? (
-            <Text color={t.color.muted} wrap="truncate-end">
-              {' │ '}
-              {ctxLabel}
-            </Text>
-          ) : null}
+            <>
+              <PowerlineSep from={modelBg} to={ctxBg} />
+              <PowerlineText bg={ctxBg} color={barColor}>
+                {ctxLabel}
+              </PowerlineText>
+              <PowerlineSep from={ctxBg} />
+            </>
+          ) : (
+            <PowerlineSep from={modelBg} />
+          )}
         </Box>
         {showBar ? (
           <Text color={t.color.muted} wrap="truncate-end">

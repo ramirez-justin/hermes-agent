@@ -26,7 +26,14 @@ export type TerminalSetupResult = {
 
 const DEFAULT_FILE_OPS: FileOps = { copyFile, mkdir, readFile, writeFile }
 const COPY_SEQUENCE = '\u001b[99;13u'
-const MULTILINE_SEQUENCE = '\\\r\n'
+// Use CSI-u/Kitty keyboard protocol for modified Enter. Sending a literal
+// newline is indistinguishable from plain Enter in several terminals, and the
+// old "\\\r\n" shim leaked a backslash into the composer. Hermes' input
+// parser already understands these sequences and sets key.shift/ctrl/super.
+const SHIFT_ENTER_SEQUENCE = '\u001b[13;2u'
+const CTRL_ENTER_SEQUENCE = '\u001b[13;5u'
+const CMD_ENTER_SEQUENCE = '\u001b[13;9u'
+const LEGACY_MULTILINE_SEQUENCE = '\\\r\n'
 
 const TERMINAL_META: Record<SupportedTerminal, { appName: string; label: string }> = {
   vscode: { appName: 'Code', label: 'VS Code' },
@@ -46,19 +53,19 @@ const BASE_BINDINGS: Keybinding[] = [
     key: 'shift+enter',
     command: 'workbench.action.terminal.sendSequence',
     when: 'terminalFocus',
-    args: { text: MULTILINE_SEQUENCE }
+    args: { text: SHIFT_ENTER_SEQUENCE }
   },
   {
     key: 'ctrl+enter',
     command: 'workbench.action.terminal.sendSequence',
     when: 'terminalFocus',
-    args: { text: MULTILINE_SEQUENCE }
+    args: { text: CTRL_ENTER_SEQUENCE }
   },
   {
     key: 'cmd+enter',
     command: 'workbench.action.terminal.sendSequence',
     when: 'terminalFocus',
-    args: { text: MULTILINE_SEQUENCE }
+    args: { text: CMD_ENTER_SEQUENCE }
   },
   {
     key: 'cmd+z',
@@ -260,11 +267,25 @@ function bindingsConflict(existing: Keybinding, target: Keybinding): boolean {
     return false
   }
 
+  if (isLegacyMultilineBinding(existing, target)) {
+    return false
+  }
+
   if (!whensOverlap(existing.when ?? '', target.when ?? '')) {
     return false
   }
 
   return !sameBinding(existing, target)
+}
+
+function isLegacyMultilineBinding(existing: Keybinding, target: Keybinding): boolean {
+  return (
+    existing.key === target.key &&
+    target.key?.endsWith('+enter') === true &&
+    existing.command === target.command &&
+    existing.when === target.when &&
+    existing.args?.text === LEGACY_MULTILINE_SEQUENCE
+  )
 }
 
 async function backupFile(filePath: string, ops: FileOps): Promise<void> {
@@ -350,8 +371,18 @@ export async function configureTerminalKeybindings(
     }
 
     let added = 0
+    let updated = 0
 
     for (const target of targets.slice().reverse()) {
+      const legacyIndex = keybindings.findIndex(existing => isKeybinding(existing) && isLegacyMultilineBinding(existing, target))
+
+      if (legacyIndex >= 0) {
+        keybindings[legacyIndex] = target
+        updated += 1
+
+        continue
+      }
+
       const exists = keybindings.some(existing => isKeybinding(existing) && sameBinding(existing, target))
 
       if (!exists) {
@@ -360,7 +391,7 @@ export async function configureTerminalKeybindings(
       }
     }
 
-    if (!added) {
+    if (!added && !updated) {
       return {
         success: true,
         message: `${meta.label} terminal keybindings already configured.`
@@ -373,10 +404,12 @@ export async function configureTerminalKeybindings(
 
     await ops.writeFile(keybindingsFile, `${JSON.stringify(keybindings, null, 2)}\n`, 'utf8')
 
+    const changed = added + updated
+
     return {
       success: true,
       requiresRestart: true,
-      message: `Added ${added} ${meta.label} terminal keybinding${added === 1 ? '' : 's'} in ${keybindingsFile}`
+      message: `${updated ? 'Updated' : 'Added'} ${changed} ${meta.label} terminal keybinding${changed === 1 ? '' : 's'} in ${keybindingsFile}`
     }
   } catch (error) {
     return {
